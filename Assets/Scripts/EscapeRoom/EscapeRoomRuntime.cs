@@ -119,7 +119,9 @@ namespace TiltBrush.EscapeRoom {
             return current;
         }
         void StartPlay() {
-            if(Playing||recording!=null||PointerManager.m_Instance.IsMainPointerProcessingLine())return;
+            if(Playing)return;
+            if(recording!=null){status="Stop recording first";return;}
+            if(PointerManager.m_Instance.IsMainPointerProcessingLine()){status="Release drawing trigger and retry";return;}
             SelectionManager.m_Instance.ClearActiveSelection();
             selected.Clear();current=null;editingRule=null;renaming=false;
             var all=ActiveStrokes();
@@ -225,9 +227,9 @@ namespace TiltBrush.EscapeRoom {
         GameObject menu;Material bgMaterial;
         List<Row> Rows(Transform hand) {
             var rows=new List<Row>();
-            rows.Add(new Row(Playing?"Stop escape room":"Test escape room",()=>{if(Playing)StopPlay();else StartPlay();}));
+            rows.Add(new Row(Playing?"STOP (or Undo)":"PLAY - Escape room",()=>{if(Playing)StopPlay();else StartPlay();}));
             if(Playing){rows.Add(new Row(status));return rows;}
-            if(selected.Count==0)return rows;
+            if(selected.Count==0){rows.Add(new Row("Select strokes to edit properties"));if(!string.IsNullOrEmpty(status))rows.Add(new Row(status));return rows;}
             var d=current;
             if(renaming) {
                 rows.Add(new Row("Name: "+nameBuffer));
@@ -282,21 +284,23 @@ namespace TiltBrush.EscapeRoom {
                 if(bgMaterial!=null)q.GetComponent<Renderer>().sharedMaterial=bgMaterial;
                 backgrounds.Add(q);
                 var go=new GameObject("Label");go.transform.SetParent(menu.transform,false);
-                var t=go.AddComponent<TextMeshPro>();t.fontSize=2.4f;
+                var t=go.AddComponent<TextMeshPro>();
+                var font=Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f=>f!=null&&f.HasCharacter('A')&&f.HasCharacter('a')&&f.HasCharacter('0'));
+                if(font!=null){t.font=font;t.fontSharedMaterial=font.material;}
+                t.fontSize=1.8f;
                 t.alignment=TextAlignmentOptions.Center;t.color=Color.white;
-                t.textWrappingMode = TextWrappingModes.NoWrap;t.rectTransform.sizeDelta=new Vector2(32,4);texts.Add(t);
+                t.textWrappingMode = TextWrappingModes.NoWrap;t.rectTransform.sizeDelta=new Vector2(3.0f,.33f);texts.Add(t);
             }
         }
         bool RenderAndInput(List<Row> rows,Transform hand,bool press) {
             InitMenu();
             var panel=admins.FirstOrDefault(p=>p!=null&&p.isActiveAndEnabled&&p.gameObject.activeInHierarchy);
-            if(!Playing&&panel==null&&selected.Count==0){menu.SetActive(false);return false;}
+            
             menu.SetActive(true);
-            var anchor=Playing||panel==null?InputManager.Wand.Transform:panel.transform;
+            var anchor=InputManager.Wand.Transform;
             var head=ViewpointScript.Head;
             float units=App.METERS_TO_UNITS;
-            Vector3 center=anchor.position-anchor.up*.16f*units;
-            if(Playing||panel==null)center+=anchor.forward*.10f*units;
+            Vector3 center=anchor.position+head.up*.12f*units+head.forward*.12f*units;
             var direction=center-head.position;
             if(direction.sqrMagnitude<.0001f)direction=anchor.forward;
             menu.transform.SetPositionAndRotation(center,Quaternion.LookRotation(direction,Vector3.up));
@@ -319,8 +323,10 @@ namespace TiltBrush.EscapeRoom {
                 float y=-row*h,width=full?.32f:w;
                 backgrounds[i].transform.localPosition=new Vector3(x,y,.002f);
                 backgrounds[i].transform.localScale=new Vector3(width-.003f,h-.002f,1);
-                var t=texts[i];t.text=rows[i].label;t.transform.localPosition=new Vector3(x,y,-.002f);
-                t.transform.localRotation=Quaternion.identity;t.transform.localScale=Vector3.one*.01f;
+                var t=texts[i];t.text=rows[i].label;t.transform.localPosition=new Vector3(x,y,-.008f);
+                t.transform.localRotation=Quaternion.identity;t.transform.localScale=Vector3.one*.1f;
+                t.rectTransform.sizeDelta=new Vector2((width-.008f)*10f,(h-.003f)*10f);
+                t.enableAutoSizing=true;t.fontSizeMin=.7f;t.fontSizeMax=1.8f;
                 bool over=intersect&&Mathf.Abs(local.x-x)<width*.5f&&Mathf.Abs(local.y-y)<h*.5f&&rows[i].click!=null;
                 t.color=over?new Color(.4f,1,.75f):Color.white;
                 if(over){hover=true;if(press)clicked=rows[i].click;}
@@ -344,6 +350,7 @@ namespace TiltBrush.EscapeRoom {
             if(hover&&pressed)consumeUntilRelease=true;
             if(!pressed)consumeUntilRelease=false;
             if(Playing) {
+                if(InputManager.m_Instance.GetCommandDown(InputManager.SketchCommands.Undo)){StopPlay();return true;}
                 PanelManager.m_Instance.UpdatePanels();
                 PlayInput(hand,InputManager.Brush.GetControllerGrip(),press&&!hover);
                 return true;
