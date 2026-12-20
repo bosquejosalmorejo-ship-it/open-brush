@@ -40,3 +40,5 @@ Based on Open Brush, licensed under Apache-2.0. Preserve upstream license and no
 
 ## CI validation
 Request a first upstream CI build of the prototype. The inherited build matrix includes the Quest Android APK as well as other platforms.
+
+Retry after enabling the fork workflow.
