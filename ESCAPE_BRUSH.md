@@ -37,3 +37,6 @@ The upstream GitHub Actions Builds workflow has an Android Meta Quest target (Op
 6. Test animated/particle brushes, selection edits, undo/redo, and frame rate on Quest 3S.
 
 Based on Open Brush, licensed under Apache-2.0. Preserve upstream license and notices.
+
+## CI validation
+Request a first upstream CI build of the prototype. The inherited build matrix includes the Quest Android APK as well as other platforms.
