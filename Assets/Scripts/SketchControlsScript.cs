@@ -1117,6 +1117,8 @@ namespace TiltBrush
 
         public void UpdateControls()
         {
+            // Escape Brush test mode consumes input before any drawing or world navigation.
+            if (EscapeRoom.EscapeRoomRuntime.BeforeControls()) return;
             UnityEngine.Profiling.Profiler.BeginSample("SketchControlsScript.UpdateControls");
             m_SketchSurfacePanel.m_UpdatedToolThisFrame = false;
 
