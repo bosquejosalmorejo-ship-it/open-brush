@@ -284,7 +284,7 @@ namespace TiltBrush.EscapeRoom {
                 var go=new GameObject("Label");go.transform.SetParent(menu.transform,false);
                 var t=go.AddComponent<TextMeshPro>();t.fontSize=2.4f;
                 t.alignment=TextAlignmentOptions.Center;t.color=Color.white;
-                t.enableWordWrapping=false;t.rectTransform.sizeDelta=new Vector2(32,4);texts.Add(t);
+                t.textWrappingMode = TextWrappingModes.NoWrap;t.rectTransform.sizeDelta=new Vector2(32,4);texts.Add(t);
             }
         }
         bool RenderAndInput(List<Row> rows,Transform hand,bool press) {
