@@ -79,6 +79,9 @@ namespace TiltBrush.EscapeRoom {
                 body.mass = Mathf.Max(.05f, data.mass);
                 body.isKinematic = true; body.useGravity = false;
                 body.interpolation = RigidbodyInterpolation.Interpolate;
+                body.solverIterations = 12;
+                body.solverVelocityIterations = 6;
+                body.maxDepenetrationVelocity = 2f * App.METERS_TO_UNITS;
             }
             SetVisible(data.initiallyVisible);
             ConfigureBody();
@@ -107,7 +110,7 @@ namespace TiltBrush.EscapeRoom {
             bool dynamicBody = data.physics && !held && animationTime < 0 && visible;
             body.isKinematic = !dynamicBody;
             body.useGravity = false; // Open Brush world uses 10 units per metre.
-            body.collisionDetectionMode = dynamicBody ? CollisionDetectionMode.ContinuousDynamic : CollisionDetectionMode.Discrete;
+            body.collisionDetectionMode = dynamicBody ? CollisionDetectionMode.ContinuousDynamic : CollisionDetectionMode.ContinuousSpeculative;
         }
         public void SetVisible(bool show) {
             visible = show;
@@ -115,7 +118,7 @@ namespace TiltBrush.EscapeRoom {
                 if(v.hidden == !show) continue;
                 v.source.Hide(!show); v.hidden = !show;
             }
-            foreach(var c in shapes) c.enabled = show && data.hitbox;
+            foreach(var c in shapes) { c.enabled = show && (data.hitbox || data.grabbable || data.rules.Count > 0); c.isTrigger = !data.hitbox; }
             ConfigureBody();
         }
         public float DistanceTo(Vector3 point) {
@@ -203,6 +206,10 @@ namespace TiltBrush.EscapeRoom {
             }
             visuals.Clear(); gameObject.SetActive(false);
         }
+        void OnTriggerEnter(Collider c) {
+            var other=c.GetComponentInParent<EscapeRoomBody>();
+            if(other!=null&&other!=this) {Fire(RoomEvent.Contact,other.data.id);other.Fire(RoomEvent.Contact,data.id);}
+        }
         void OnCollisionEnter(Collision c) {
             var other=c.collider.GetComponentInParent<EscapeRoomBody>();
             if(other!=null&&other!=this) {Fire(RoomEvent.Contact,other.data.id);other.Fire(RoomEvent.Contact,data.id);}
@@ -210,7 +217,7 @@ namespace TiltBrush.EscapeRoom {
         public void Fire(RoomEvent trigger,string otherId) {
             if(room==null||!room.Playing) return;
             foreach(var rule in data.rules) {
-                if(rule.when!=trigger || (trigger==RoomEvent.Contact && rule.otherId!=otherId) || (rule.once&&fired.Contains(rule))) continue;
+                if(rule.when!=trigger || (trigger==RoomEvent.Contact && !string.IsNullOrEmpty(rule.otherId) && rule.otherId!=otherId) || (rule.once&&fired.Contains(rule))) continue;
                 if(rule.once) fired.Add(rule); room.Enqueue(rule);
             }
         }
