@@ -17,6 +17,8 @@ namespace TiltBrush.EscapeRoom {
         List<Stroke> selected = new List<Stroke>();
         RoomObjectData current, recording;
         RoomRule editingRule;
+        int menuPage;
+        bool menuWasPressed;
         string status="", pendingLoadPath;
         bool renaming, consumeUntilRelease, gripWasDown, previousWorldLock;
         string nameBuffer="";
@@ -105,7 +107,7 @@ namespace TiltBrush.EscapeRoom {
             if(s.SelectionToolIsHot)return;
             var now=s.SelectedStrokes.ToList();
             if(now.Count==selected.Count&&now.All(selected.Contains))return;
-            selected=now;editingRule=null;renaming=false;recording=null;current=null;
+            selected=now;menuPage=0;editingRule=null;renaming=false;recording=null;current=null;
             if(now.Count>0) current=membership.FirstOrDefault(p=>p.Value.Count==now.Count&&now.All(p.Value.Contains)).Key;
         }
         RoomObjectData EnsureCurrent() {
@@ -217,7 +219,7 @@ namespace TiltBrush.EscapeRoom {
             int i=document.objects.FindIndex(o=>o.id==id);
             return document.objects.Count==0?null:document.objects[(i+1)%document.objects.Count];
         }
-        string ObjectName(string id)=>document.objects.Find(o=>o.id==id)?.name??"Choose object";
+        string ObjectName(string id)=>document.objects.Find(o=>o.id==id)?.name??"Any / choose object";
         sealed class Row {
             public string label;public Action click;
             public Row(string label,Action click=null){this.label=label;this.click=click;}
@@ -246,6 +248,7 @@ namespace TiltBrush.EscapeRoom {
             rows.Add(new Row("Physics "+Flag(d?.physics??false),()=>{var o=EnsureCurrent();if(o!=null)o.physics=!o.physics;}));
             rows.Add(new Row("Hitbox "+Flag(d?.hitbox??true),()=>{var o=EnsureCurrent();if(o!=null)o.hitbox=!o.hitbox;}));
             if(d?.physics==true)rows.Add(new Row("Gravity "+Flag(d.gravity),()=>d.gravity=!d.gravity));
+            if(d?.physics==true)rows.Add(new Row("Mass: "+d.mass.ToString("0.0")+" kg",()=>d.mass=d.mass>=5f?.5f:d.mass+.5f));
             rows.Add(new Row("Visible at start "+Flag(d?.initiallyVisible??true),()=>{var o=EnsureCurrent();if(o!=null)o.initiallyVisible=!o.initiallyVisible;}));
             rows.Add(new Row(recording!=null?"Stop recording":"Record animation",()=>Record(hand)));
             if(editingRule==null) {
@@ -294,6 +297,14 @@ namespace TiltBrush.EscapeRoom {
         }
         bool RenderAndInput(List<Row> rows,Transform hand,bool press) {
             InitMenu();
+            if(!renaming&&!Playing&&rows.Count>8) {
+                var first=rows[0];var rest=rows.Skip(1).ToList();
+                int pages=Mathf.CeilToInt(rest.Count/6f);
+                menuPage=Mathf.Clamp(menuPage,0,pages-1);
+                rows=new List<Row>{first};
+                rows.AddRange(rest.Skip(menuPage*6).Take(6));
+                rows.Add(new Row("Next page "+(menuPage+1)+"/"+pages,()=>menuPage=(menuPage+1)%pages));
+            } else if(rows.Count<=8)menuPage=0;
             var panel=admins.FirstOrDefault(p=>p!=null&&p.isActiveAndEnabled&&p.gameObject.activeInHierarchy);
             
             menu.SetActive(true);
@@ -330,6 +341,7 @@ namespace TiltBrush.EscapeRoom {
                 bool over=intersect&&Mathf.Abs(local.x-x)<width*.5f&&Mathf.Abs(local.y-y)<h*.5f&&rows[i].click!=null;
                 t.color=over?new Color(.4f,1,.75f):Color.white;
                 if(over){hover=true;if(press)clicked=rows[i].click;}
+                if(bgMaterial!=null){var renderer=backgrounds[i].GetComponent<Renderer>();var block=new MaterialPropertyBlock();var color=over?new Color(.12f,.42f,.32f):new Color(.045f,.09f,.14f);block.SetColor("_BaseColor",color);block.SetColor("_Color",color);renderer.SetPropertyBlock(block); }
             }
             if(clicked!=null)clicked();
             return hover;
@@ -346,7 +358,8 @@ namespace TiltBrush.EscapeRoom {
             bool pressed=InputManager.m_Instance.GetCommand(InputManager.SketchCommands.Activate);
             if(!Playing){LoadPending();UpdateSelection();Sample();}
             bool wasPlaying=Playing;
-            bool hover=RenderAndInput(Rows(hand),hand,press);
+            bool hover=RenderAndInput(Rows(hand),hand,press||(pressed&&!menuWasPressed));
+            menuWasPressed=pressed;
             if(hover&&pressed)consumeUntilRelease=true;
             if(!pressed)consumeUntilRelease=false;
             if(Playing) {
@@ -355,7 +368,7 @@ namespace TiltBrush.EscapeRoom {
                 PlayInput(hand,InputManager.Brush.GetControllerGrip(),press&&!hover);
                 return true;
             }
-            return wasPlaying||consumeUntilRelease;
+            return wasPlaying||consumeUntilRelease||hover;
         }
     }
 }
