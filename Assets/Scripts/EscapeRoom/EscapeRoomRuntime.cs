@@ -27,6 +27,10 @@ namespace TiltBrush.EscapeRoom {
         Quaternion recordRotation;
         float recordStart,nextSample;
         bool recordStarted;
+        Transform playHand;
+        bool handPinched;
+        bool handMode;
+        int touchFrame;
         EscapeRoomBody held;
         TrTransform scenePose;
         public bool Playing {get;private set;}
@@ -135,7 +139,7 @@ namespace TiltBrush.EscapeRoom {
             controls.m_DisableWorldGrabbing=true;
             PanelManager.m_Instance.SetVisible(false);
             PointerManager.m_Instance.RequestPointerRendering(false);
-            Playing=true;status="Escape room running";gripWasDown=true;
+            Playing=true;status="Escape room running";gripWasDown=true;handPinched=false;
             try {
                 var used=new HashSet<Stroke>();
                 foreach(var pair in membership) {
@@ -233,7 +237,7 @@ namespace TiltBrush.EscapeRoom {
         List<Row> Rows(Transform hand) {
             var rows=new List<Row>();
             rows.Add(new Row(Playing?"STOP (or Undo)":"PLAY - Escape room",()=>{if(Playing)StopPlay();else StartPlay();}));
-            if(Playing){rows.Add(new Row(status));return rows;}
+            if(Playing){rows.Add(new Row("ESCAPE BRUSH | LIVE"));rows.Add(new Row(status));rows.Add(new Row("Pinch to grab / release"));return rows;}
             if(selected.Count==0){rows.Add(new Row("Select strokes to edit properties"));if(!string.IsNullOrEmpty(status))rows.Add(new Row(status));return rows;}
             var d=current;
             if(renaming) {
@@ -321,9 +325,10 @@ namespace TiltBrush.EscapeRoom {
             menu.transform.SetPositionAndRotation(center,Quaternion.LookRotation(direction,Vector3.up));
             menu.transform.localScale=Vector3.one*units;
             bool keyboard=renaming&&!Playing;
-            int cols=6;float w=keyboard?.054f:.30f,h=.033f;
+            int cols=6;float w=keyboard?.054f:.32f,h=.040f;
             EnsureRows(rows.Count);
-            var ray=new Ray(hand.position,hand.forward);var plane=new Plane(menu.transform.forward,center);
+            var ray=new Ray(hand.position,hand.forward);
+            if(AndroidXRHandBridge.TryGetMenuRay(out Ray handRay))ray=handRay;var plane=new Plane(menu.transform.forward,center);
             bool intersect=plane.Raycast(ray,out float dist)&&dist<2f*units;
             Vector3 local=intersect?menu.transform.InverseTransformPoint(ray.GetPoint(dist)):Vector3.one*100;
             bool hover=false;Action clicked=null;
@@ -345,21 +350,28 @@ namespace TiltBrush.EscapeRoom {
                 bool over=intersect&&Mathf.Abs(local.x-x)<width*.5f&&Mathf.Abs(local.y-y)<h*.5f&&rows[i].click!=null;
                 t.color=over?new Color(.4f,1,.75f):Color.white;
                 if(over){hover=true;if(press)clicked=rows[i].click;}
-                if(bgMaterial!=null){var renderer=backgrounds[i].GetComponent<Renderer>();var block=new MaterialPropertyBlock();var color=over?new Color(.12f,.42f,.32f):new Color(.045f,.09f,.14f);block.SetColor("_BaseColor",color);block.SetColor("_Color",color);renderer.SetPropertyBlock(block); }
+                if(bgMaterial!=null){var renderer=backgrounds[i].GetComponent<Renderer>();var block=new MaterialPropertyBlock();var color=over?new Color(.10f,.48f,.65f):i==0?(Playing?new Color(.65f,.12f,.18f):new Color(.06f,.40f,.25f)):rows[i].click==null?new Color(.025f,.055f,.09f):new Color(.075f,.13f,.23f);block.SetColor("_BaseColor",color);block.SetColor("_Color",color);renderer.SetPropertyBlock(block); }
             }
             if(clicked!=null)clicked();
             return hover;
         }
         bool Tick() {
-            if(!InputManager.Brush.IsTrackedObjectValid||!InputManager.Wand.IsTrackedObjectValid) {
+            bool trackedHand=AndroidXRHandBridge.RightTracked;
+            if((!InputManager.Brush.IsTrackedObjectValid||!InputManager.Wand.IsTrackedObjectValid)&&!(Playing&&trackedHand)) {
                 if(held!=null){held.Release();held=null;}
                 if(menu!=null)menu.SetActive(false);
                 return Playing;
             }
             var hand=InputManager.m_Instance.GetBrushControllerAttachPoint();
+            handMode=Playing&&trackedHand&&AndroidXRHandBridge.UseHand(true);
+            if(handMode&&AndroidXRHandBridge.TryGetHandVisualPose(true,out Pose pose)){
+                if(playHand==null)playHand=new GameObject("Escape hand anchor").transform;
+                playHand.SetPositionAndRotation(pose.position,pose.rotation);hand=playHand;
+            }
             if(hand==null)return Playing;
             bool press=InputManager.m_Instance.GetCommandDown(InputManager.SketchCommands.Activate);
             bool pressed=InputManager.m_Instance.GetCommand(InputManager.SketchCommands.Activate);
+            if(handMode){float pinch=AndroidXRHandBridge.HandPinchValue(true);bool next=pinch>(handPinched?.55f:.75f);press=next&&!handPinched;pressed=next;handPinched=next;}else handPinched=false;
             if(!Playing){LoadPending();UpdateSelection();Sample();}
             bool wasPlaying=Playing;
             bool hover=RenderAndInput(Rows(hand),hand,press||(pressed&&!menuWasPressed));
@@ -369,7 +381,9 @@ namespace TiltBrush.EscapeRoom {
             if(Playing) {
                 if(InputManager.m_Instance.GetCommandDown(InputManager.SketchCommands.Undo)){StopPlay();return true;}
                 PanelManager.m_Instance.UpdatePanels();
-                PlayInput(hand,InputManager.Brush.GetControllerGrip(),press&&!hover);
+                PlayInput(hand,handMode?pressed&&!hover:InputManager.Brush.GetControllerGrip(),press&&!hover);
+                if(handMode&&press&&!hover&&held==null){var tip=AndroidXRHandBridge.RightIndexTipPosition;var near=bodies.Where(b=>b.visible).OrderBy(b=>b.DistanceTo(tip)).FirstOrDefault();if(near!=null&&near.DistanceTo(tip)<.04f*App.METERS_TO_UNITS)near.Fire(RoomEvent.Press,null);}
+                
                 return true;
             }
             return wasPlaying||consumeUntilRelease||hover;
