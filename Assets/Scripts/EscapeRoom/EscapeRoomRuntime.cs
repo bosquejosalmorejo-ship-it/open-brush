@@ -26,6 +26,7 @@ namespace TiltBrush.EscapeRoom {
         Vector3 recordOrigin;
         Quaternion recordRotation;
         float recordStart,nextSample;
+        bool recordStarted;
         EscapeRoomBody held;
         TrTransform scenePose;
         public bool Playing {get;private set;}
@@ -146,6 +147,8 @@ namespace TiltBrush.EscapeRoom {
                     MakeBody(new RoomObjectData{name="Static drawing"},new List<Stroke>{s});
                 Physics.SyncTransforms();
                 foreach(var b in bodies)b.Fire(RoomEvent.Start,null);
+                ProcessRules();
+                status="Running: "+bodies.Count+" objects, "+bodies.Count(b=>b.data.physics)+" dynamic";
             }catch(Exception ex){Debug.LogException(ex);StopPlay();status="Could not start escape room";}
         }
         void MakeBody(RoomObjectData data,List<Stroke> strokes) {
@@ -201,13 +204,13 @@ namespace TiltBrush.EscapeRoom {
         void Record(Transform hand) {
             if(recording!=null){recording=null;status="Animation recorded";return;}
             recording=EnsureCurrent();if(recording==null)return;
-            recording.animation.Clear();recordOrigin=hand.position;recordRotation=hand.rotation;
-            recordHand=hand;recordStart=Time.unscaledTime;nextSample=0;
-            recording.animation.Add(new RoomKey());status="Move controller, then stop recording";
+            recording.animation.Clear();recordHand=hand;recordStart=Time.unscaledTime+3f;nextSample=0;recordStarted=false;status="3";
         }
         void Sample() {
             if(recording==null||recordHand==null)return;
             float t=Time.unscaledTime-recordStart;
+            if(t<0){status="Recording in "+Mathf.CeilToInt(-t);return;}
+            if(!recordStarted){recordStarted=true;recordOrigin=recordHand.position;recordRotation=recordHand.rotation;recording.animation.Add(new RoomKey());status="Recording animation";}
             if(t<nextSample)return;nextSample=t+.05f;
             recording.animation.Add(new RoomKey{time=t,
                 position=Quaternion.Inverse(recordRotation)*(recordHand.position-recordOrigin)/App.METERS_TO_UNITS,
@@ -250,7 +253,8 @@ namespace TiltBrush.EscapeRoom {
             if(d?.physics==true)rows.Add(new Row("Gravity "+Flag(d.gravity),()=>d.gravity=!d.gravity));
             if(d?.physics==true)rows.Add(new Row("Mass: "+d.mass.ToString("0.0")+" kg",()=>d.mass=d.mass>=5f?.5f:d.mass+.5f));
             rows.Add(new Row("Visible at start "+Flag(d?.initiallyVisible??true),()=>{var o=EnsureCurrent();if(o!=null)o.initiallyVisible=!o.initiallyVisible;}));
-            rows.Add(new Row(recording!=null?"Stop recording":"Record animation",()=>Record(hand)));
+            rows.Add(new Row(recording!=null?(recordStarted?"Stop recording":status):"Record animation (3s)",()=>Record(hand)));
+            if(d!=null&&d.animation.Count>1)rows.Add(new Row("Auto animate "+Flag(d.rules.Any(r=>r.when==RoomEvent.Start&&r.action==RoomAction.Animate&&r.targetId==d.id)),()=>{var rule=d.rules.FirstOrDefault(r=>r.when==RoomEvent.Start&&r.action==RoomAction.Animate&&r.targetId==d.id);if(rule!=null)d.rules.Remove(rule);else d.rules.Add(new RoomRule{when=RoomEvent.Start,action=RoomAction.Animate,targetId=d.id});}));
             if(editingRule==null) {
                 rows.Add(new Row("Add event",()=>{if(EnsureCurrent()!=null){editingRule=new RoomRule();current.rules.Add(editingRule);}}));
                 if(d!=null)foreach(var rule in d.rules) {
