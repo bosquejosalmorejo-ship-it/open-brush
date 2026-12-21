@@ -90,7 +90,7 @@ namespace TiltBrush.EscapeRoom {
             var p = s.m_ControlPoints;
             if(p == null || p.Length == 0) return;
             float radius = Mathf.Max(.003f * App.METERS_TO_UNITS,
-                Mathf.Abs(s.m_BrushSize * s.m_BrushScale * s.Canvas.Pose.scale) * .5f);
+                Mathf.Abs(s.SizeInRoomSpace) * .5f);
             int step = Mathf.Max(1, Mathf.CeilToInt((p.Length-1)/48f));
             if(p.Length == 1) { AddCapsule(s.Canvas.transform.TransformPoint(p[0].m_Pos),s.Canvas.transform.TransformPoint(p[0].m_Pos),radius); return; }
             for(int i=0;i<p.Length-1;i+=step)
@@ -108,9 +108,11 @@ namespace TiltBrush.EscapeRoom {
         void ConfigureBody() {
             if(body == null) return;
             bool dynamicBody = data.physics && !held && animationTime < 0 && visible;
+            if(!dynamicBody)body.collisionDetectionMode=CollisionDetectionMode.ContinuousSpeculative;
             body.isKinematic = !dynamicBody;
             body.useGravity = false; // Open Brush world uses 10 units per metre.
             body.collisionDetectionMode = dynamicBody ? CollisionDetectionMode.ContinuousDynamic : CollisionDetectionMode.ContinuousSpeculative;
+            if(dynamicBody)body.WakeUp();
         }
         public void SetVisible(bool show) {
             visible = show;
@@ -148,7 +150,7 @@ namespace TiltBrush.EscapeRoom {
             animationTime=0; ConfigureBody();
         }
         void FixedUpdate() {
-            if(room==null || !room.Playing || body==null) return;
+            if(room==null || !room.Playing || body==null || !visible) return;
             if(held && hand!=null) {
                 Vector3 goal=hand.TransformPoint(holdOffset), delta=goal-body.position;
                 var now = new HashSet<EscapeRoomBody>();
