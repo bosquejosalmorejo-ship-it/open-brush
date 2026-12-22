@@ -1255,6 +1255,20 @@ namespace TiltBrush
                 : Instance.m_Left.pinchValue;
         }
 
+        // Escape Brush uses actual XR joint poses even if the stock controller source is selected.
+        public static bool TryEscapeJoint(bool right, XRHandJointID id, out Pose pose) {
+            pose = default;
+            var instance = Instance;
+            if (instance == null) return false;
+            instance.RefreshXRHandSubsystem();
+            var sub = instance.m_XRHandSubsystem;
+            if (sub == null || !sub.running) return false;
+            var hand = right ? sub.rightHand : sub.leftHand;
+            if (!hand.isTracked || !hand.GetJoint(id).TryGetPose(out Pose local)) return false;
+            pose = instance.ToWorldPose(local);
+            return true;
+        }
+
         public static float HandGraspValue(bool isBrush)
         {
             if (!UseHand(isBrush) || Instance == null)

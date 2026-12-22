@@ -1,0 +1,6 @@
+# Escape Brush v0.4 — Quest validation build
+Existing Open Brush features stay intact. The Escape menu adds WALL BRUSH, Recolor last wall, Delete last wall, and PLAY. Wall brush captures four ordered convex corners, projects the fourth onto the first three's plane, creates a textured solid slab, then exits wall drawing. Use the original color picker before creating/recoloring. Walls are stored in the .tilt.escape.json sidecar (not in the native brush list or exported .tilt geometry).
+
+PLAY is queued until the editing trigger is released; the room disables original drawing/navigation. Real XR Hands joint poses drive independent left and right kinematic finger/palm colliders, direct touch events and pinch/fist grabs. Put controllers down and enable headset hand tracking. Touch STOP with an index fingertip; controller Undo is an emergency exit only when no hand is tracked. Physical tracking loss releases objects safely. Animation remains opt-in via Auto animate or event rules.
+
+On-device checklist: wall-only play; four points and fifth ignored; wall texture and color; save/reload sidecar; gravity and animation; direct fingertip pushes and presses (all ten fingers); left/right pinch and fist release; no accidental drawing in PLAY; STOP and restore; lost tracking. Not tested on headset by this commit.

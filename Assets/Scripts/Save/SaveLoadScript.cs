@@ -277,6 +277,7 @@ namespace TiltBrush
 
         public void ResetLastFilename()
         {
+            EscapeRoom.EscapeRoomRuntime.OnSketchCleared();
             m_LastSceneFile = new DiskSceneFileInfo();
             m_PreferredNewSketchFilenameBase = null;
         }
@@ -547,6 +548,7 @@ namespace TiltBrush
 
             m_LastWriteSnapshotError = error;
             m_LastThumbnailBytes = snapshot.Thumbnail;
+            if (error == null && !selectedOnly) EscapeRoom.EscapeRoomRuntime.OnSketchSaved(fileInfo.FullPath);
             if (error == null && !selectedOnly)
             {
                 SketchMemoryScript.m_Instance.SetLastOperationStackCount(
@@ -849,6 +851,7 @@ namespace TiltBrush
                         gdInfo.SourceId = jsonData.SourceId;
                     }
                     m_LastSceneFile = fileInfo;
+                    EscapeRoom.EscapeRoomRuntime.OnSketchLoaded(fileInfo.FullPath);
                 }
             }
 

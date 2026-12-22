@@ -96,6 +96,7 @@ namespace TiltBrush
         override public void InitPanel()
         {
             base.InitPanel();
+            EscapeRoom.EscapeRoomRuntime.RegisterAdmin(this);
             for (int i = 0; i < m_AnimButtons.Length; ++i)
             {
                 m_AnimButtons[i].renderer = m_AnimButtons[i].button.GetComponent<Renderer>();
