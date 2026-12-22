@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 using TMPro;
+using UnityEngine.XR.Hands;
 
 namespace TiltBrush.EscapeRoom {
     // All original brushes and editing tools remain in place. Only play intercepts stock controls.
@@ -20,18 +21,17 @@ namespace TiltBrush.EscapeRoom {
         int menuPage;
         bool menuWasPressed;
         string status="", pendingLoadPath;
-        bool renaming, consumeUntilRelease, gripWasDown, previousWorldLock;
+        bool renaming, consumeUntilRelease, previousWorldLock;
         string nameBuffer="";
         Transform recordHand;
         Vector3 recordOrigin;
         Quaternion recordRotation;
         float recordStart,nextSample;
         bool recordStarted;
-        Transform playHand;
-        bool handPinched;
-        bool handMode;
-        int touchFrame;
-        EscapeRoomBody held;
+        readonly EscapePlayHands playHands = new EscapePlayHands();
+        readonly EscapeWalls walls = new EscapeWalls();
+        bool playRequested, playWaitRelease, stopArmed;
+        float stopReadyAt;
         TrTransform scenePose;
         public bool Playing {get;private set;}
         static EscapeRoomRuntime Get() {
@@ -71,13 +71,13 @@ namespace TiltBrush.EscapeRoom {
         }
         void ClearRoom() {
             if(Playing)StopPlay();
-            membership.Clear();document=new RoomDocument();selected.Clear();
+            playRequested=false;walls.Clear();membership.Clear();document=new RoomDocument();selected.Clear();
             current=null;editingRule=null;recording=null;renaming=false;pendingLoadPath=null;status="";
         }
         void Save(string path) {
             try {
                 var strokes=ActiveStrokes();
-                var valid=new RoomDocument();
+                var valid=new RoomDocument();valid.walls=document.walls;
                 foreach(var pair in membership) {
                     if(pair.Value.Count==0||!pair.Value.All(strokes.Contains))continue;
                     pair.Key.strokes=pair.Value.Select(s=>Key(s,strokes)).ToList();
@@ -104,6 +104,7 @@ namespace TiltBrush.EscapeRoom {
                     if(group.Count==0||group.Any(s=>s==null||used.Contains(s)))continue;
                     document.objects.Add(o);membership[o]=group;used.UnionWith(group);
                 }
+                document.walls=loaded.walls??new List<EscapeWallData>();walls.Load(document.walls);
                 status="Escape room loaded";
             }catch(Exception ex){status="Escape room load failed";Debug.LogException(ex);}
         }
@@ -128,18 +129,20 @@ namespace TiltBrush.EscapeRoom {
         void StartPlay() {
             if(Playing)return;
             if(recording!=null){status="Stop recording first";return;}
-            if(PointerManager.m_Instance.IsMainPointerProcessingLine()){status="Release drawing trigger and retry";return;}
+            if(PointerManager.m_Instance.IsMainPointerProcessingLine()){playRequested=true;status="Release trigger to start";return;}
+            walls.Cancel();
             SelectionManager.m_Instance.ClearActiveSelection();
             selected.Clear();current=null;editingRule=null;renaming=false;
             var all=ActiveStrokes();
-            if(all.Count==0){status="Draw something first";return;}
+            if(all.Count==0&&document.walls.Count==0){status="Draw something first";return;}
             var controls=SketchControlsScript.m_Instance;
             scenePose=App.Scene.Pose;
             previousWorldLock=controls.m_DisableWorldGrabbing;
             controls.m_DisableWorldGrabbing=true;
             PanelManager.m_Instance.SetVisible(false);
             PointerManager.m_Instance.RequestPointerRendering(false);
-            Playing=true;status="Escape room running";gripWasDown=true;handPinched=false;
+            Playing=true;status="Escape room running";playWaitRelease=true;stopArmed=false;stopReadyAt=Time.unscaledTime+1f;
+            walls.SetPlaying(true);playHands.Start();
             try {
                 var used=new HashSet<Stroke>();
                 foreach(var pair in membership) {
@@ -160,7 +163,7 @@ namespace TiltBrush.EscapeRoom {
             bodies.Add(b);b.Build(this,data,strokes);
         }
         void StopPlay() {
-            Playing=false;held=null;pending.Clear();
+            Playing=false;playHands.Stop();walls.SetPlaying(false);pending.Clear();
             foreach(var b in bodies) {
                 if(b==null)continue;
                 try{b.Restore();}catch(Exception ex){Debug.LogException(ex);}
@@ -186,25 +189,48 @@ namespace TiltBrush.EscapeRoom {
                 else if(r.action==RoomAction.Animate)target.Animate();
             }
         }
-        void PlayInput(Transform hand,bool grip,bool press) {
-            // Freeze artificial navigation, never alter the physical HMD tracking pose.
+        bool TickPlaying() {
             if(!TrTransform.Approximately(App.Scene.Pose,scenePose))App.Scene.Pose=scenePose;
-            if(grip&&!gripWasDown) {
-                held=bodies.Where(b=>b.data.grabbable&&b.visible)
-                    .OrderBy(b=>b.DistanceTo(hand.position)).FirstOrDefault();
-                if(held!=null&&held.DistanceTo(hand.position)<.09f*App.METERS_TO_UNITS)held.BeginGrab(hand);
-                else held=null;
+            PointerManager.m_Instance.RequestPointerRendering(false);
+            PanelManager.m_Instance.SetVisible(false);
+            playHands.Sample();
+            // The test menu is head-relative and independent of virtual controllers.
+            InitMenu();
+            menu.SetActive(true);
+            var head=ViewpointScript.Head;
+            float units=App.METERS_TO_UNITS;
+            Vector3 center=head.position+head.forward*.48f*units+head.right*.22f*units+head.up*.14f*units;
+            menu.transform.SetPositionAndRotation(center,Quaternion.LookRotation(center-head.position,head.up));
+            menu.transform.localScale=Vector3.one*units;
+            var rows=new[]{"STOP | touch with index","ESCAPE BRUSH v0.4",status,playHands.TrackedCount+" / 2 hands tracked","Pinch or close hand to grab"};
+            EnsureRows(rows.Length);
+            bool touching=false;
+            for(int i=0;i<texts.Count;i++){
+                bool active=i<rows.Length;texts[i].gameObject.SetActive(active);backgrounds[i].SetActive(active);
+                if(!active)continue;
+                float y=-i*.045f;
+                backgrounds[i].transform.localPosition=new Vector3(0,y,.002f);
+                backgrounds[i].transform.localScale=new Vector3(.32f,.043f,1);
+                var t=texts[i];t.text=rows[i];t.transform.localPosition=new Vector3(0,y,-.008f);
+                t.transform.localRotation=Quaternion.identity;t.transform.localScale=Vector3.one*.1f;
+                t.rectTransform.sizeDelta=new Vector2(3.1f,.42f);t.enableAutoSizing=true;t.fontSizeMin=.7f;t.fontSizeMax=1.8f;t.color=Color.white;
+                var block=new MaterialPropertyBlock();var c=i==0?new Color(.65f,.12f,.18f):new Color(.045f,.09f,.14f);
+                block.SetColor("_BaseColor",c);block.SetColor("_Color",c);backgrounds[i].GetComponent<Renderer>().SetPropertyBlock(block);
             }
-            if(!grip&&gripWasDown&&held!=null){held.Release();held=null;}
-            gripWasDown=grip;
-            if(press) {
-                foreach(var h in Physics.RaycastAll(hand.position,hand.forward,4*App.METERS_TO_UNITS).OrderBy(h=>h.distance)) {
-                    var b=h.collider.GetComponentInParent<EscapeRoomBody>();
-                    if(b!=null){b.Fire(RoomEvent.Press,null);break;}
-                }
+            for(int i=0;i<2;i++)if(playHands.TryTip(i,out Vector3 tip)){
+                var local=menu.transform.InverseTransformPoint(tip);
+                if(Mathf.Abs(local.x)<.16f&&Mathf.Abs(local.y)<.022f&&Mathf.Abs(local.z)<.025f)touching=true;
             }
+            if(!touching&&Time.unscaledTime>=stopReadyAt)stopArmed=true;
+            if(stopArmed&&touching){StopPlay();return true;}
+            // Emergency exit only, not a gameplay input, if tracking is unavailable.
+            if(playHands.TrackedCount==0&&InputManager.m_Instance.GetCommandDown(InputManager.SketchCommands.Undo)){StopPlay();return true;}
+            if(playWaitRelease&&playHands.AllOpen)playWaitRelease=false;
+            playHands.Interact(bodies,!playWaitRelease);
             ProcessRules();
+            return true;
         }
+        void FixedUpdate(){if(Playing)playHands.MoveColliders();}
         void Record(Transform hand) {
             if(recording!=null){recording=null;status="Animation recorded";return;}
             recording=EnsureCurrent();if(recording==null)return;
@@ -236,8 +262,13 @@ namespace TiltBrush.EscapeRoom {
         GameObject menu;Material bgMaterial;
         List<Row> Rows(Transform hand) {
             var rows=new List<Row>();
-            rows.Add(new Row(Playing?"STOP (or Undo)":"PLAY - Escape room",()=>{if(Playing)StopPlay();else StartPlay();}));
-            if(Playing){rows.Add(new Row("ESCAPE BRUSH | LIVE"));rows.Add(new Row(status));rows.Add(new Row("Pinch to grab / release"));return rows;}
+            rows.Add(new Row("PLAY - Escape room",()=>{playRequested=true;status="Release trigger to start";}));
+            rows.Add(new Row(walls.Drawing?"Cancel wall ("+walls.PointCount+"/4)":"WALL BRUSH | 4 corners",()=>{if(walls.Drawing)walls.Cancel();else{walls.Begin();status="Place four corners in order";}}));
+            if(document.walls.Count>0){
+                rows.Add(new Row("Recolor last wall",()=>walls.Recolor(document.walls,PointerManager.m_Instance.PointerColor)));
+                rows.Add(new Row("Delete last wall",()=>walls.DeleteLast(document.walls)));
+            }
+            if(walls.Drawing){rows.Add(new Row("Point and click: "+walls.PointCount+"/4"));rows.Add(new Row(status));return rows;}
             if(selected.Count==0){rows.Add(new Row("Select strokes to edit properties"));if(!string.IsNullOrEmpty(status))rows.Add(new Row(status));return rows;}
             var d=current;
             if(renaming) {
@@ -356,37 +387,35 @@ namespace TiltBrush.EscapeRoom {
             return hover;
         }
         bool Tick() {
+            if(Playing)return TickPlaying();
+            walls.Sync();
             bool trackedHand=AndroidXRHandBridge.RightTracked;
-            if((!InputManager.Brush.IsTrackedObjectValid||!InputManager.Wand.IsTrackedObjectValid)&&!(Playing&&trackedHand)) {
-                if(held!=null){held.Release();held=null;}
+            if(InputManager.Brush==null||InputManager.Wand==null||
+                (!InputManager.Brush.IsTrackedObjectValid&&!trackedHand)) {
                 if(menu!=null)menu.SetActive(false);
-                return Playing;
+                return walls.Drawing||playRequested;
             }
             var hand=InputManager.m_Instance.GetBrushControllerAttachPoint();
-            handMode=Playing&&trackedHand&&AndroidXRHandBridge.UseHand(true);
-            if(handMode&&AndroidXRHandBridge.TryGetHandVisualPose(true,out Pose pose)){
-                if(playHand==null)playHand=new GameObject("Escape hand anchor").transform;
-                playHand.SetPositionAndRotation(pose.position,pose.rotation);hand=playHand;
-            }
-            if(hand==null)return Playing;
+            if(hand==null)return false;
             bool press=InputManager.m_Instance.GetCommandDown(InputManager.SketchCommands.Activate);
             bool pressed=InputManager.m_Instance.GetCommand(InputManager.SketchCommands.Activate);
-            if(handMode){float pinch=AndroidXRHandBridge.HandPinchValue(true);bool next=pinch>(handPinched?.55f:.75f);press=next&&!handPinched;pressed=next;handPinched=next;}else handPinched=false;
-            if(!Playing){LoadPending();UpdateSelection();Sample();}
-            bool wasPlaying=Playing;
-            bool hover=RenderAndInput(Rows(hand),hand,press||(pressed&&!menuWasPressed));
+            if(playRequested&&!pressed&&!PointerManager.m_Instance.IsMainPointerProcessingLine()){
+                playRequested=false;StartPlay();if(Playing)return true;
+            }
+            LoadPending();UpdateSelection();Sample();
+            bool drawingBefore=walls.Drawing;
+            bool edge=press||(pressed&&!menuWasPressed);
+            bool hover=RenderAndInput(Rows(hand),hand,edge);
             menuWasPressed=pressed;
             if(hover&&pressed)consumeUntilRelease=true;
             if(!pressed)consumeUntilRelease=false;
-            if(Playing) {
-                if(InputManager.m_Instance.GetCommandDown(InputManager.SketchCommands.Undo)){StopPlay();return true;}
-                PanelManager.m_Instance.UpdatePanels();
-                PlayInput(hand,handMode?pressed&&!hover:InputManager.Brush.GetControllerGrip(),press&&!hover);
-                if(handMode&&press&&!hover&&held==null){var tip=AndroidXRHandBridge.RightIndexTipPosition;var near=bodies.Where(b=>b.visible).OrderBy(b=>b.DistanceTo(tip)).FirstOrDefault();if(near!=null&&near.DistanceTo(tip)<.04f*App.METERS_TO_UNITS)near.Fire(RoomEvent.Press,null);}
-                
-                return true;
+            if(drawingBefore&&walls.Drawing&&edge&&!hover&&!consumeUntilRelease){
+                Vector3 point=hand.position;
+                if(AndroidXRHandBridge.TryEscapeJoint(true,XRHandJointID.IndexTip,out Pose tip))point=tip.position;
+                status=walls.AddPoint(point,PointerManager.m_Instance.PointerColor,document.walls);
+                consumeUntilRelease=true;
             }
-            return wasPlaying||consumeUntilRelease||hover;
+            return playRequested||walls.Drawing||drawingBefore||consumeUntilRelease||hover;
         }
     }
 }

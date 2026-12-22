@@ -29,6 +29,7 @@ namespace TiltBrush.EscapeRoom {
     [Serializable] public sealed class RoomDocument {
         public int version = 1;
         public List<RoomObjectData> objects = new List<RoomObjectData>();
+        public List<EscapeWallData> walls = new List<EscapeWallData>();
     }
 
     // Temporary physics proxy. Static artwork still receives solid colliders.
@@ -72,7 +73,7 @@ namespace TiltBrush.EscapeRoom {
                     v.localScale = t.localScale; v.localRotation = t.localRotation;
                 }
                 visuals.Add(v);
-                if(data.hitbox || data.grabbable || data.rules.Count > 0) AddStrokeColliders(s);
+                if(data.hitbox || data.physics || data.grabbable || data.rules.Count > 0) AddStrokeColliders(s);
             }
             if(data.physics || data.grabbable || data.animation.Count > 1) {
                 body = gameObject.AddComponent<Rigidbody>();
@@ -120,7 +121,7 @@ namespace TiltBrush.EscapeRoom {
                 if(v.hidden == !show) continue;
                 v.source.Hide(!show); v.hidden = !show;
             }
-            foreach(var c in shapes) { c.enabled = show && (data.hitbox || data.grabbable || data.rules.Count > 0); c.isTrigger = !data.hitbox; }
+            foreach(var c in shapes) { c.enabled = show && (data.hitbox || data.physics || data.grabbable || data.rules.Count > 0); c.isTrigger = !data.hitbox; }
             ConfigureBody();
         }
         public float DistanceTo(Vector3 point) {
@@ -138,12 +139,15 @@ namespace TiltBrush.EscapeRoom {
             previousHand=hand.position; throwVelocity=Vector3.zero; heldContacts.Clear();
             ConfigureBody(); Fire(RoomEvent.Grab,null);
         }
-        public void Release() {
+        public void Release(bool impartVelocity = true) {
             if(!held) return;
             held=false; hand=null; ConfigureBody();
             if(body!=null && !body.isKinematic)
-                body.linearVelocity=Vector3.ClampMagnitude(throwVelocity,5*App.METERS_TO_UNITS);
+                body.linearVelocity=impartVelocity?Vector3.ClampMagnitude(throwVelocity,5*App.METERS_TO_UNITS):Vector3.zero;
             Fire(RoomEvent.Release,null);
+        }
+        public void IgnoreHand(Collider c, bool ignore) {
+            foreach(var shape in shapes) if(shape!=null && c!=null) Physics.IgnoreCollision(shape,c,ignore);
         }
         public void Animate() {
             if(data.animation.Count < 2 || body == null || held) return;
